@@ -19,6 +19,26 @@ int main() {
   assert(b.remaining(30) == 6);
   b.cancel(5, 30);
   assert(b.remaining(30) == 0);
+  try {
+    b.cancel(6, 999);
+    assert(false);
+  } catch (const std::invalid_argument &) {
+  }
+  try {
+    b.cancel(6, 30);
+    assert(false);
+  } catch (const std::invalid_argument &) {
+  }
+  b.submit(6, {50, 5, 4, false});
+  b.submit(7, {51, 5, 4, false});
+  b.submit(8, {52, 5, 4, false});
+  auto snap = b.snapshot();
+  b.cancel(9, 51);
+  assert(b.remaining(51) == 0);
+  auto t = b.submit(10, {53, 5, 8, true});
+  assert(t.size() == 2 && t[0].maker == 50 && t[1].maker == 52);
+  snap.cancel(9, 50);
+  assert(snap.remaining(50) == 0 && snap.remaining(51) == 4);
   for (int i = 0; i < 200; i++) {
     Book fresh;
     fresh.submit(1, {1, 100, i + 1, true});

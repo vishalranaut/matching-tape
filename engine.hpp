@@ -1,9 +1,10 @@
 #pragma once
 #include <algorithm>
-#include <deque>
 #include <limits>
+#include <list>
 #include <map>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 namespace tape {
 struct Order {
@@ -15,29 +16,60 @@ struct Trade {
   bool operator==(const Trade &) const = default;
 };
 class Book {
-  using Side = std::map<int, std::deque<int>>;
+  using Queue = std::list<int>;
+  using Side = std::map<int, Queue>;
+  struct Entry {
+    Order order;
+    Queue::iterator pos;
+  };
   Side bids, asks;
-  std::map<int, Order> live;
+  std::map<int, Entry> live;
   unsigned long long next = 1;
   void verify(unsigned long long seq) const {
     if (seq != next || seq == std::numeric_limits<unsigned long long>::max())
       throw std::invalid_argument("sequence gap");
   }
+  void reindexSide(Side &s) {
+    for (auto &kv : s) {
+      for (auto it = kv.second.begin(); it != kv.second.end(); ++it)
+        live.at(*it).pos = it;
+    }
+  }
 
 public:
+  Book() = default;
+  Book(const Book &other)
+      : bids(other.bids), asks(other.asks), live(other.live), next(other.next) {
+    reindexSide(bids);
+    reindexSide(asks);
+  }
+  Book &operator=(const Book &other) {
+    if (this != &other) {
+      Book tmp(other);
+      *this = std::move(tmp);
+    }
+    return *this;
+  }
+  Book(Book &&) noexcept = default;
+  Book &operator=(Book &&) noexcept = default;
+
   Book snapshot() const { return *this; }
   int remaining(int id) const {
-    return live.contains(id) ? live.at(id).qty : 0;
+    auto it = live.find(id);
+    return it != live.end() ? it->second.order.qty : 0;
   }
   void cancel(unsigned long long seq, int id) {
     verify(seq);
-    auto o = live.at(id);
+    auto liveIt = live.find(id);
+    if (liveIt == live.end())
+      throw std::invalid_argument("order");
+    const auto &o = liveIt->second.order;
     auto &s = o.bid ? bids : asks;
-    auto &q = s.at(o.price);
-    std::erase(q, id);
-    if (q.empty())
-      s.erase(o.price);
-    live.erase(id);
+    auto levelIt = s.find(o.price);
+    levelIt->second.erase(liveIt->second.pos);
+    if (levelIt->second.empty())
+      s.erase(levelIt);
+    live.erase(liveIt);
     ++next;
   }
   std::vector<Trade> submit(unsigned long long seq, Order o) {
@@ -51,21 +83,23 @@ public:
       if (o.bid ? it->first > o.price : it->first < o.price)
         break;
       auto &q = it->second;
-      auto &maker = live.at(q.front());
+      auto makerIt = live.find(q.front());
+      auto &maker = makerIt->second.order;
       int n = std::min(o.qty, maker.qty);
       out.push_back({maker.id, o.id, maker.price, n});
       o.qty -= n;
       maker.qty -= n;
       if (!maker.qty) {
-        live.erase(q.front());
+        live.erase(makerIt);
         q.pop_front();
         if (q.empty())
           other.erase(it);
       }
     }
     if (o.qty) {
-      (o.bid ? bids : asks)[o.price].push_back(o.id);
-      live[o.id] = o;
+      auto &q = (o.bid ? bids : asks)[o.price];
+      q.push_back(o.id);
+      live.emplace(o.id, Entry{o, std::prev(q.end())});
     }
     ++next;
     return out;
