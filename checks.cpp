@@ -45,5 +45,24 @@ int main() {
     fresh.submit(2, {2, 100, 101, false});
     assert(fresh.remaining(1) + fresh.remaining(2) == std::abs(i - 100));
   }
+
+  // A rejected duplicate must leave both the sequence and FIFO intact.
+  Book bids;
+  bids.submit(1, {1, 100, 3, true});
+  bids.submit(2, {2, 105, 2, true});
+  bids.submit(3, {3, 105, 5, true});
+  try {
+    bids.submit(4, {2, 100, 9, false});
+    assert(false);
+  } catch (const std::invalid_argument &) {
+  }
+  Book assigned;
+  assigned = bids;
+  auto fills = assigned.submit(4, {4, 100, 8, false});
+  assert((fills == std::vector<Trade>{{2, 4, 105, 2}, {3, 4, 105, 5},
+                                       {1, 4, 100, 1}}));
+  assigned.cancel(5, 1);
+  assert(assigned.remaining(1) == 0 && bids.remaining(1) == 3);
+  assert(bids.remaining(2) == 2 && bids.remaining(3) == 5);
   return 0;
 }
